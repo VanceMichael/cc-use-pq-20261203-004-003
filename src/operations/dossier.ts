@@ -59,10 +59,33 @@ export function finalDossier(ledger: Ledger, id: string, actor: Actor) {
       originalCents: invoice.originalCents,
     },
   };
+  const jointLink = Object.values(state.joints).find(group => group.members[order.id]);
+  const jointSection = jointLink
+    ? {
+        groupId: jointLink.id,
+        building: jointLink.building,
+        status: jointLink.status,
+        allocationMethod: jointLink.allocationMethod,
+        shareCents: jointLink.allocation?.rows.find(row => row.orderId === order.id)?.cents
+          ?? jointLink.members[order.id]?.shareCents,
+        commonInvoice: jointLink.members[order.id]?.chargeInvoice,
+        common: jointLink.common?.signed
+          ? {
+              id: jointLink.common.id,
+              scope: jointLink.common.scope,
+              costCents: jointLink.common.costCents,
+              signed: jointLink.common.signed,
+              digest: jointLink.common.recordDigest,
+              evidence: jointLink.common.evidence,
+            }
+          : undefined,
+      }
+    : undefined;
   return {
     revision,
     serviceDigest: fingerprint(termSections),
     ...termSections,
+    joint: jointSection,
     aftercare: claimsForOrder(state.claims, order.id),
     settlement: { payments: invoice.payments, refunds: invoice.refunds, credits: invoice.credits },
   };

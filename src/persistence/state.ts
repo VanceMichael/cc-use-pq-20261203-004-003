@@ -7,6 +7,7 @@ import type { EvidenceBook } from "../field/evidence.js";
 import type { FieldBook } from "../field/work.js";
 import type { InvoiceBook } from "../settlement/invoice.js";
 import type { ClaimBook } from "../aftercare/claims.js";
+import type { JointBook } from "../joint/group.js";
 
 export interface State {
   catalog: Catalog;
@@ -18,6 +19,7 @@ export interface State {
   field: FieldBook;
   invoices: InvoiceBook;
   claims: ClaimBook;
+  joints: JointBook;
 }
 
 export function emptyState(): State {
@@ -31,5 +33,6 @@ export function emptyState(): State {
     field: { actual: {}, completion: {} },
     invoices: {},
     claims: {},
+    joints: {},
   };
 }

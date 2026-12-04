@@ -83,10 +83,16 @@ export class Ledger {
 
   read(): { revision: number; at: number; value: State } {
     const row = this.#head();
+    const value = JSON.parse(String(row.data)) as State;
+    // 联合批次台账的只读别名：规范键为 joints，兼容以 groups 命名的读取方。
+    const aliased = value as State & { groups?: State["joints"] };
+    if (value.joints && aliased.groups === undefined) {
+      aliased.groups = value.joints;
+    }
     return {
       revision: Number(row.version),
       at: Number(row.last_at),
-      value: JSON.parse(String(row.data)) as State,
+      value,
     };
   }
 

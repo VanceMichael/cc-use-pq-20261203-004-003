@@ -59,7 +59,9 @@ export function claimsForOrder(book: ClaimBook, orderId: string): Claim[] {
 }
 
 export function withheldTotal(book: ClaimBook, invoice: Invoice): number {
-  const pending = claimsForOrder(book, invoice.orderId).filter(claim => !claim.resolved);
+  // 暂缓金额按账单隔离：联合批次中一户的入户异议只暂缓其自家施工账单，
+  // 不影响该户或其他户的公共段分摊账单收款。
+  const pending = Object.values(book).filter(claim => !claim.resolved && claim.invoiceId === invoice.id);
   return total(pending.map(item => item.heldCents), "暂缓收款");
 }
 

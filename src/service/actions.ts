@@ -19,6 +19,45 @@ import { issueInvoice, settlePayment, settleRefund } from "../settlement/invoice
 import type { Payment } from "../settlement/invoice.js";
 import { addClaimNote, assessClaim, openClaim, resolveClaim, withheldTotal } from "../aftercare/claims.js";
 import type { ClaimInput } from "../aftercare/claims.js";
+import {
+  assessJoint,
+  attachJointVisit,
+  assertJointMoveWindow,
+  billJointShares,
+  cancelJoint,
+  confirmJointSlot,
+  createJoint,
+  detachJointVisit,
+  handleOrderCancelled,
+  joinJoint,
+  recordCommonSegment,
+  scheduleJointVisit,
+  signCommonSegment,
+  startShutoff,
+  withdrawJointMember,
+} from "../joint/group.js";
+import type {
+  JointBillInput,
+  JointCancelInput,
+  JointCommonRecordInput,
+  JointCreateInput,
+  JointJoinInput,
+  JointScheduleInput,
+  JointSignInput,
+  JointWithdrawInput,
+} from "../joint/group.js";
+import {
+  normalizeJointBill,
+  normalizeJointCancel,
+  normalizeJointCommonRecord,
+  normalizeJointCreate,
+  normalizeJointGroupKey,
+  normalizeJointJoin,
+  normalizeJointSchedule,
+  normalizeJointSign,
+  normalizeJointWithdraw,
+  normalizeSmartConfirm,
+} from "../joint/aliases.js";
 
 interface OrderKey { order: string }
 interface VisitKey { visit: string }
@@ -51,6 +90,17 @@ export interface ActionInputs {
   "claim.note": ClaimKey & { note: string; sha256?: string };
   "claim.assess": ClaimKey & { remedy: "none" | "refund" | "revisit"; cents: number; note: string };
   "claim.resolve": ClaimKey & { note: string };
+  "joint.create": JointCreateInput;
+  "joint.join": JointJoinInput;
+  "joint.confirm-slot": { group: string };
+  "joint.schedule": JointScheduleInput;
+  "joint.start": { group: string };
+  "joint.common.record": JointCommonRecordInput;
+  "joint.common.sign": JointSignInput;
+  "joint.withdraw": JointWithdrawInput;
+  "joint.cancel": JointCancelInput;
+  "joint.assess": { group: string };
+  "joint.bill": JointBillInput;
 }
 
 type Handlers = {
@@ -85,6 +135,7 @@ export const handlers: Handlers = {
   "order.cancel"(s, x, stamp) {
     const order = orderAt(s.orders, x.order);
     cancelOrder(order, x.reason, stamp);
+    handleOrderCancelled(s, order, x.reason, stamp);
     return result(order.id, order);
   },
   "quote.issue"(s, x, stamp) {
@@ -110,16 +161,20 @@ export const handlers: Handlers = {
     const quote = acceptedQuote(s.quotes, order);
     const visit = scheduleVisit(s.calendar, order, quote, x.id, x.shift, x, stamp);
     holdParts(s.warehouse, order.location.area, visit, quote, stamp);
+    attachJointVisit(s.joints, order.id, visit);
     return result(order.id, visit);
   },
   "visit.move"(s, x, stamp) {
     const { order, quote, visit } = visitContext(s, x.visit);
-    return result(order.id, moveVisit(s.calendar, order, quote, visit, x.shift, x, stamp));
+    const moved = moveVisit(s.calendar, order, quote, visit, x.shift, x, stamp);
+    assertJointMoveWindow(s.joints, moved, x);
+    return result(order.id, moved);
   },
   "visit.cancel"(s, x, stamp) {
     const { order, visit } = visitContext(s, x.visit);
     cancelVisit(order, visit, text(x.reason, "取消原因"), stamp);
     releaseParts(s.warehouse, visit, stamp);
+    detachJointVisit(s.joints, visit);
     return result(order.id, visit);
   },
   "visit.begin"(s, x, stamp) {
@@ -184,4 +239,88 @@ export const handlers: Handlers = {
     const { order, invoice, claim } = claimContext(s, x.claim);
     return result(order.id, resolveClaim(claim, invoice, x.note, stamp));
   },
+  "joint.create"(s, x, stamp) {
+    return result(x.id, createJoint(s.joints, x, stamp));
+  },
+  "joint.join"(s, x, stamp) {
+    const member = joinJoint(s.joints, s.orders, s.quotes, x, stamp);
+    return result(x.group, { group: x.group, order: member.orderId, status: member.status });
+  },
+  "joint.confirm-slot"(s, x, stamp) {
+    return result(x.group, confirmJointSlot(s, x, stamp));
+  },
+  "joint.schedule"(s, x, stamp) {
+    const visit = scheduleJointVisit(s, x, stamp);
+    return result(x.group, visit);
+  },
+  "joint.start"(s, x, stamp) {
+    return result(x.group, startShutoff(s, x, stamp));
+  },
+  "joint.common.record"(s, x, stamp) {
+    return result(x.group, recordCommonSegment(s, x, stamp));
+  },
+  "joint.common.sign"(s, x, stamp) {
+    return result(x.group, signCommonSegment(s, x, stamp));
+  },
+  "joint.withdraw"(s, x, stamp) {
+    return result(x.group, withdrawJointMember(s, x, stamp));
+  },
+  "joint.cancel"(s, x, stamp) {
+    return result(x.group, cancelJoint(s, x, stamp));
+  },
+  "joint.assess"(s, x, stamp) {
+    return result(x.group, assessJoint(s, x, stamp));
+  },
+  "joint.bill"(s, x, stamp) {
+    return result(x.group, billJointShares(s, x, stamp));
+  },
 };
+
+type AnyActionHandler = (s: State, x: never, at: Stamp) => Mutation<unknown>;
+
+interface AliasSpec {
+  to: keyof Handlers;
+  normalize: (raw: unknown) => Record<string, unknown>;
+}
+
+const aliasSpecs: Record<string, AliasSpec> = {
+  "group.create": { to: "joint.create", normalize: normalizeJointCreate },
+  "group.open": { to: "joint.create", normalize: normalizeJointCreate },
+  "group.register": { to: "joint.create", normalize: normalizeJointCreate },
+  "group.join": { to: "joint.join", normalize: normalizeJointJoin },
+  "group.enroll": { to: "joint.join", normalize: normalizeJointJoin },
+  "group.confirm-slot": { to: "joint.confirm-slot", normalize: normalizeJointGroupKey },
+  "group.slot-confirm": { to: "joint.confirm-slot", normalize: normalizeJointGroupKey },
+  "group.schedule": { to: "joint.schedule", normalize: normalizeJointSchedule },
+  "group.start": { to: "joint.start", normalize: normalizeJointGroupKey },
+  "group.begin": { to: "joint.start", normalize: normalizeJointGroupKey },
+  "group.common.record": { to: "joint.common.record", normalize: normalizeJointCommonRecord },
+  "group.common.upload": { to: "joint.common.record", normalize: normalizeJointCommonRecord },
+  "group.common.sign": { to: "joint.common.sign", normalize: normalizeJointSign },
+  "group.sign-common": { to: "joint.common.sign", normalize: normalizeJointSign },
+  "group.withdraw": { to: "joint.withdraw", normalize: normalizeJointWithdraw },
+  "group.cancel": { to: "joint.cancel", normalize: normalizeJointCancel },
+  "group.assess": { to: "joint.assess", normalize: normalizeJointGroupKey },
+  "group.reassess": { to: "joint.assess", normalize: normalizeJointGroupKey },
+  "group.bill": { to: "joint.bill", normalize: normalizeJointBill },
+  "group.allocate": { to: "joint.bill", normalize: normalizeJointBill },
+  "joint.open": { to: "joint.create", normalize: normalizeJointCreate },
+  "joint.enroll": { to: "joint.join", normalize: normalizeJointJoin },
+  "joint.slot-confirm": { to: "joint.confirm-slot", normalize: normalizeJointGroupKey },
+  "joint.begin": { to: "joint.start", normalize: normalizeJointGroupKey },
+  "joint.sign-common": { to: "joint.common.sign", normalize: normalizeJointSign },
+  "joint.allocate": { to: "joint.bill", normalize: normalizeJointBill },
+};
+
+for (const [kind, spec] of Object.entries(aliasSpecs)) {
+  (handlers as Record<string, unknown>)[kind] = (s: State, raw: unknown, at: Stamp): Mutation<unknown> =>
+    (handlers[spec.to] as unknown as AnyActionHandler)(s, spec.normalize(raw) as never, at);
+}
+
+// `confirm` 在不同调用方语义不同：带 order 的是住户确认条款，否则是网点确认共用时段。
+for (const kind of ["group.confirm", "joint.confirm"]) {
+  (handlers as Record<string, unknown>)[kind] = (s: State, raw: unknown, at: Stamp): Mutation<unknown> => {
+    const smart = normalizeSmartConfirm(raw);
+    return (handlers[smart.target] as unknown as AnyActionHandler)(s, smart.input as never, at);
+  };
+}

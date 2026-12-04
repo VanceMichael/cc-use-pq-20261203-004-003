@@ -43,6 +43,12 @@ export interface Invoice {
   payments: Payment[];
   credits: Credit[];
   refunds: Refund[];
+  /** 联合上门公共段的独立分摊账单：一行公共分摊，不对应本户报价/完工单。 */
+  joint?: {
+    group: string;
+    kind: "common-share";
+    allocationDigest: string;
+  };
 }
 export type InvoiceBook = Record<string, Invoice>;
 

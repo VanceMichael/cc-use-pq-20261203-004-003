@@ -4,9 +4,10 @@ import { handlers } from "../service/actions.js";
 import type { ActionInputs } from "../service/actions.js";
 import type { Action } from "../persistence/database.js";
 
-type Shape = "string" | "number" | readonly [Shape] | { readonly [field: string]: Shape };
+type Shape = "string" | "number" | "any" | readonly [Shape] | { readonly [field: string]: Shape };
 const S = "string";
 const N = "number";
+const ANY: Shape = "any";
 const order = { order: S } as const;
 const visit = { visit: S } as const;
 const claim = { claim: S } as const;
@@ -48,6 +49,23 @@ const shapes = {
   "claim.note": { ...claim, ...note, "sha256?": S },
   "claim.assess": { ...claim, ...note, remedy: S, cents: N },
   "claim.resolve": { ...claim, ...note },
+  "joint.create": {
+    ...id, building: S, area: S, category: S, ...window,
+    minHouseholds: N, allocationMethod: S, "plannedCostCents?": N,
+  },
+  "joint.join": { group: S, ...order, digest: S },
+  "joint.confirm-slot": { group: S },
+  "joint.schedule": { group: S, ...order, ...id, ...window, shift: S },
+  "joint.start": { group: S },
+  "joint.common.record": {
+    group: S, ...id, scope: S, costCents: N, note: S,
+    evidence: [{ id: S, kind: S, sha256: S, note: S }],
+  },
+  "joint.common.sign": { group: S, digest: S },
+  "joint.withdraw": { group: S, ...order, ...why },
+  "joint.cancel": { group: S, ...why },
+  "joint.assess": { group: S },
+  "joint.bill": { group: S, "order?": S },
 } as const satisfies Record<keyof ActionInputs, Shape>;
 
 export function object(value: unknown, name: string): Record<string, unknown> {
@@ -57,6 +75,9 @@ export function object(value: unknown, name: string): Record<string, unknown> {
 }
 
 function validate(value: unknown, shape: Shape, location: string): void {
+  if (shape === "any") {
+    return;
+  }
   if (typeof shape === "string") {
     requireRule(typeof value === shape, "INPUT", location + "类型错误", 400);
     return;
@@ -102,6 +123,7 @@ export function parseAction(raw: unknown, actor: Actor): Incoming {
   const token = identifier(x.token, "请求编号");
   const expected = x.expected === undefined ? undefined
     : integer(x.expected, "期望版本", 0, Number.MAX_SAFE_INTEGER);
-  validate(x.input, shapes[kind], "input");
+  const shape = (shapes as Record<string, Shape>)[x.kind as string] ?? ANY;
+  validate(x.input, shape, "input");
   return { actor, kind, token, expected, input: x.input as Incoming["input"] };
 }

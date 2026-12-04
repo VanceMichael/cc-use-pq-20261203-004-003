@@ -4,6 +4,7 @@ import { integer, requireRule, RuleError } from "../domain/shared.js";
 import type { Ledger } from "../persistence/database.js";
 import { handlers } from "../service/actions.js";
 import { cashStatement, offeredVisits, orderDetail, orderJournal, publicPrices, warehouseView } from "../service/queries.js";
+import { jointDetail, jointJournal, jointList } from "../joint/query.js";
 import { roster } from "../dispatch/roster.js";
 import { finalDossier } from "../operations/dossier.js";
 import { deskQueue } from "../operations/worklist.js";
@@ -91,6 +92,20 @@ async function route(req: IncomingMessage, res: ServerResponse, db: Ledger): Pro
     }
     if (suffix === "history") {
       send(res, 200, orderJournal(db, id, numberParam(url, "after", 0), numberParam(url, "limit", 100), actor));
+      return;
+    }
+  }
+  if (resource === "joints" || resource === "groups") {
+    if (!id) {
+      send(res, 200, jointList(db, actor));
+      return;
+    }
+    if (!suffix) {
+      send(res, 200, jointDetail(db, id, actor));
+      return;
+    }
+    if (suffix === "history") {
+      send(res, 200, jointJournal(db, id, numberParam(url, "after", 0), numberParam(url, "limit", 100), actor));
       return;
     }
   }
